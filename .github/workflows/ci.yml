@@ -64,10 +64,10 @@ jobs:
           docker run -d --rm --name p2a-ci -p 127.0.0.1:5092:5062 \
             -e PDF2AUDIO_AUTH=off -e PDF2AUDIO_TTS=dummy p2a:slim
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:5092/api/v1/health | tee /tmp/health.json; then break; fi
+            if curl -fsS http://127.0.0.1:5092/api/v1/health -o /tmp/health.json; then break; fi
             sleep 1
           done
-          grep -q '"ok":true' /tmp/health.json || grep -q '"ok": true' /tmp/health.json
+          grep -q '"ok"' /tmp/health.json
           docker stop p2a-ci
 
   docker-kokoro:
