@@ -1,0 +1,21 @@
+# Install with: pip install -r requirements-dev.txt && pre-commit install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.11.13  # keep equal to the ruff pin in requirements-dev.txt
+    hooks:
+      - id: ruff
+      # enable the formatter once the codebase has been formatted (`ruff format .`)
+      # - id: ruff-format
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

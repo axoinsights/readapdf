@@ -1,0 +1,54 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste your API token or `.env` contents. For security problems, do not open an issue: see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in the page footer and at `/api/v1/health` as `app_version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options: [Docker, Bare metal, Remote GPU worker]
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Speech backend
+      options: [kokoro, remote, openai, dummy]
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Input format
+      options: [PDF, EPUB, TXT, Markdown, Not about a specific file]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove tokens and private paths first.
+      render: text

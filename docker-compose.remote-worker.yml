@@ -1,0 +1,11 @@
+# Override for a remote GPU TTS worker (see docs/DEPLOY.md). Use it together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.remote-worker.yml up -d --build
+services:
+  readapdf:
+    build:
+      args:
+        WITH_KOKORO: "0"
+    environment:
+      PDF2AUDIO_TTS: remote
+      PDF2AUDIO_TTS_URL: "${PDF2AUDIO_TTS_URL:?set PDF2AUDIO_TTS_URL to http://<worker-host>:5064}"
+      PDF2AUDIO_TTS_TOKEN: "${PDF2AUDIO_TTS_TOKEN:-}"  # example: the same string as TTS_WORKER_TOKEN on the worker

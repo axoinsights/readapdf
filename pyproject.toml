@@ -1,0 +1,20 @@
+# requirements*.txt are the source of truth for dependencies; this file only carries project metadata and
+# tool settings. readapdf is a self-hosted application, not a pip-installable package.
+[project]
+name = "readapdf"
+version = "0.1.0"
+description = "Self-hosted PDF/EPUB to audiobook with Kokoro TTS and a word-by-word read-along player"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.12"
+
+[project.urls]
+Homepage = "https://github.com/axoinsights/readapdf"
+Issues = "https://github.com/axoinsights/readapdf/issues"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

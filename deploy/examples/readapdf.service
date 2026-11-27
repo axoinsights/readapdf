@@ -1,0 +1,27 @@
+# Example unit. Copy, edit paths, then `systemctl --user daemon-reload`.
+[Unit]
+Description=Readapdf
+Documentation=https://github.com/axoinsights/readapdf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/readapdf
+ExecStart=/opt/readapdf/venv/bin/python app.py
+Environment=PDF2AUDIO_TTS=kokoro
+# misaki/spaCy fall back to `uv pip` for a missing model, which needs
+# VIRTUAL_ENV set; the model is pre-installed, this is belt-and-braces.
+Environment=VIRTUAL_ENV=/opt/readapdf/venv
+Environment=PDF2AUDIO_PORT=5062
+# Optional settings file (leading "-" = no error if it is missing). See .env.example.
+EnvironmentFile=-/etc/readapdf/env
+Restart=on-failure
+RestartSec=3
+
+# Real audio needs the model in memory; keep the render thread unhurried.
+TimeoutStopSec=30
+Nice=5
+
+[Install]
+WantedBy=default.target

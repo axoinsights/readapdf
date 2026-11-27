@@ -1,0 +1,67 @@
+{#
+  Shared chrome for every page.
+
+  Kept deliberately small: head, header, one `main` landmark (id `contenido`)
+  and the two blocks a page may fill (`content`, `scripts`).  Nothing here
+  reaches into request-specific data, so a page renders with whatever view
+  model its route builds.
+
+  Prose in these Jinja comments never contains a literal tag: the templates are
+  checked by an HTML parser that cannot see Jinja, so `<` stays out of the
+  comments.
+
+  Fonts are self-hosted (SIL OFL 1.1) - Atkinson Hyperlegible carries the
+  reading text, UI chrome stays on the system stack.  No CDN, no build step.
+#}
+<!doctype html>
+{# ``lang`` is the page's own BCP-47 tag; the upload language toggle is
+   ``ui_language`` so the two never collide. #}
+<html lang="{{ lang if lang is defined and lang else 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block page_title %}Readapdf{% endblock %}</title>
+  <meta name="description" content="{% block description %}Drop a text PDF and it becomes a chaptered audiobook: word-following text, rendered locally with Kokoro.{% endblock %}">
+  <meta name="theme-color" content="#2b5f57">
+  <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="page{% block body_class %}{% endblock %}">
+  <a class="skip" href="#contenido">{% block skip_label %}Skip to content{% endblock %}</a>
+
+  <header class="masthead">
+    <div class="wrap masthead__inner">
+      <a class="brand" href="{{ url_for('home') }}">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+            <rect x="3" y="5.2" width="18" height="2.6" rx="1.3" fill="currentColor"></rect>
+            <rect x="3" y="10.8" width="4" height="2.6" rx="1.3" fill="currentColor"></rect>
+            <rect x="8.6" y="9.4" width="7.4" height="5.4" rx="2" fill="#ffd97a"></rect>
+            <rect x="10" y="10.9" width="4.6" height="2.4" rx="1.2" fill="#1d443e"></rect>
+            <rect x="17.4" y="10.8" width="3.6" height="2.6" rx="1.3" fill="currentColor"></rect>
+            <rect x="3" y="16.4" width="12" height="2.6" rx="1.3" fill="currentColor"></rect>
+          </svg>
+        </span>
+        <span class="brand__name">Readapdf</span>
+      </a>
+      <p class="masthead__tag">{% block header_tag %}PDF in, audiobook out.{% endblock %}</p>
+    </div>
+  </header>
+
+  <main class="page__main" id="contenido">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="colophon">
+    <div class="wrap">
+      <p>Readapdf v{{ version }} &middot; AGPL-3.0 &middot; <a href="{{ source_url }}">Source</a></p>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/sw-register.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

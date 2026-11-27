@@ -1,0 +1,91 @@
+# CI for readapdf. Gitea Actions reads .github/workflows too, so a mirror can reuse this file as is.
+# Actions are pinned by major version tag; pinning by commit SHA is the next hardening step.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Unit tests
+        run: python -m pytest -q tests
+      - name: Book page check
+        run: python tests/check_book_page.py
+      - name: JavaScript syntax
+        run: for f in static/js/*.js; do node --check "$f"; done
+      - name: Smoke test
+        run: PDF2AUDIO_PORT=5091 bash tests/smoke.sh
+
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.10.1
+      - name: Audit app dependencies
+        run: pip-audit -r requirements.txt
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the slim image
+        run: docker build --build-arg WITH_KOKORO=0 -t p2a:slim .
+      - name: Run it and wait for health
+        run: |
+          docker run -d --rm --name p2a-ci -p 127.0.0.1:5092:5062 \
+            -e PDF2AUDIO_AUTH=off -e PDF2AUDIO_TTS=dummy p2a:slim
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5092/api/v1/health | tee /tmp/health.json; then break; fi
+            sleep 1
+          done
+          grep -q '"ok":true' /tmp/health.json || grep -q '"ok": true' /tmp/health.json
+          docker stop p2a-ci
+
+  docker-kokoro:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Kokoro image
+        run: docker build --build-arg WITH_KOKORO=1 -t p2a:kokoro .
+      - name: Image size
+        run: docker image ls p2a
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

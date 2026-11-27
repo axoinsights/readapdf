@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{# Token login for the browser. The API uses the Authorization header instead. #}
+{% block page_title %}Sign in — Readapdf{% endblock %}
+{% block header_tag %}Sign in{% endblock %}
+{% block content %}
+<section class="wrap login">
+  <h1 class="section__title">Access token</h1>
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <p>
+      <label for="token">Token</label><br>
+      <input id="token" name="token" type="password" autocomplete="current-password" required
+             class="login__input">
+    </p>
+    <p class="login__help">The token is the value of <code>PDF2AUDIO_API_TOKEN</code>, or the contents of the
+      <code>api_token</code> file in the data folder (in Docker: <code>docker compose exec readapdf cat /data/api_token</code>).</p>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

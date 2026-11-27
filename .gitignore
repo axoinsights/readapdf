@@ -1,0 +1,26 @@
+# runtime data (uploads, rendered audio, sqlite)
+data/
+
+# python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+
+# build artifacts
+*.mp3
+*.db
+*.sqlite3
+venv-gpu/
+
+# local config and overrides
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+*.local.yml
+
+# internal planning (not published)
+PRD-opensource.md
+OS-STATUS.md

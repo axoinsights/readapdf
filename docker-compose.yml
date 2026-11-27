@@ -1,0 +1,29 @@
+# readapdf: self-contained CPU setup.
+#
+# Builds the image with the Kokoro TTS stack, keeps the library, the SQLite database and the audio in ./data,
+# and listens on localhost only. Set PDF2AUDIO_BIND=0.0.0.0 in .env to reach it from other devices; a login
+# token is then generated automatically (docker compose exec readapdf cat /data/api_token).
+# For a remote GPU worker see docker-compose.remote-worker.yml.
+services:
+  readapdf:
+    build:
+      context: .
+      args:
+        WITH_KOKORO: "${WITH_KOKORO:-1}"
+    image: readapdf:latest
+    container_name: readapdf
+    restart: unless-stopped
+    ports:
+      - "${PDF2AUDIO_BIND:-127.0.0.1}:${PDF2AUDIO_PORT:-5062}:5062"
+    volumes:
+      - ./data:/data
+    environment:
+      PDF2AUDIO_TTS: "${PDF2AUDIO_TTS:-kokoro}"
+    env_file:
+      - path: .env
+        required: false
+    # audio assembly is memory-hungry for long books; raise this if a render is killed
+    deploy:
+      resources:
+        limits:
+          memory: 3g

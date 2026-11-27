@@ -1,0 +1,26 @@
+# Example unit. Copy, edit paths, then `systemctl --user daemon-reload`.
+[Unit]
+Description=readapdf Kokoro TTS worker (GPU)
+Documentation=https://github.com/axoinsights/readapdf
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/readapdf
+ExecStart=/opt/readapdf/venv-gpu/bin/python tts_worker.py
+Environment=KOKORO_DEVICE=cuda
+Environment=VIRTUAL_ENV=/opt/readapdf/venv-gpu
+Environment=TTS_WORKER_PORT=5064
+# Listen on all interfaces so the app host can reach the worker. The worker refuses to start on a
+# non-loopback address without a token (see TTS_WORKER_TOKEN), so set one:
+Environment=TTS_WORKER_HOST=0.0.0.0
+#Environment=TTS_WORKER_TOKEN=change-me
+# give the GPU back five minutes after the last request
+Environment=TTS_WORKER_IDLE_S=300
+Restart=on-failure
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=default.target

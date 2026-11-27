@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{#
+  Book page: read-along text on the left, player docked on the right.
+
+  Everything the player needs is already in this document when it arrives:
+  each chapter carries its own audio URL, duration and start offset (so seeking
+  across a chapter boundary needs no round trip), the words are server-rendered
+  as spans, and the saved position seeds the first play.  player.js then does
+  three jobs only: keep .is-lit on the spoken word, autosave the position with
+  POST /api/position, and wire the transport controls.
+
+  An optional send-back plugin may register a route; the Send button only
+  appears when one is loaded (``send_plugin_url`` is then the route for this
+  book).  See docs/PLUGINS.md.
+
+  Prose in these Jinja comments stays free of literal angle brackets: the
+  templates are checked by an HTML parser that cannot see Jinja.
+#}
+
+{% set book_title = book.title or ('Book ' ~ book_id) %}
+{% set page_lang = (language if language else 'en') | lower %}
+{% set chapter_total = chapters | length %}
+
+{% macro clock(seconds) -%}
+{%- set total = seconds | round(0) | int -%}
+{%- if total >= 3600 -%}{{ '%d' | format(total // 3600) }}:{{ '%02d' | format((total % 3600) // 60) }}:{{ '%02d' | format(total % 60) -}}
+{%- else -%}{{ '%d' | format(total // 60) }}:{{ '%02d' | format(total % 60) -}}
+{%- endif -%}
+{%- endmacro %}
+
+{% block page_title %}{{ book_title }} — Readapdf{% endblock %}
+{% block description %}Listen to {{ book_title }} chapter by chapter while the text follows along, word by word.{% endblock %}
+{% block body_class %} page--book{% endblock %}
+{% block skip_label %}Skip to the text{% endblock %}
+{% block header_tag %}Read along while it reads.{% endblock %}
+
+{% block content %}
+<div class="reader wrap" data-book-id="{{ book_id }}">
+  <header class="reader__head">
+    <a class="reader__back" href="{{ url_for('home') }}"><svg class="chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M10 2 4 8l6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Library</a>
+    <div class="reader__titlerow">
+      <h1 class="reader__title">{{ book_title }}</h1>
+      <details class="bookmenu" id="book-menu" data-book-id="{{ book_id }}" data-book-title="{{ book_title }}">
+        <summary class="bookmenu__btn" aria-label="Book options">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+        </summary>
+        <div class="bookmenu__panel">
+          <button class="bookmenu__item" type="button" id="rename-book">Rename&hellip;</button>
+          <div class="bookmenu__voice">
+            <label class="voice-pick__label" for="book-voice">Voice</label>
+            <select class="voice-pick__select" id="book-voice">
+              {% for entry in voices %}
+              <option value="{{ entry.id }}"{% if entry.id == voice %} selected{% endif %}>{{ entry.label }}</option>
+              {% endfor %}
+            </select>
+            <button class="bookmenu__item" type="button" id="revoice-book">Re-render with this voice</button>
+          </div>
+          <button class="bookmenu__item" type="button" id="rerender-book">Re-render from scratch</button>
+          <button class="bookmenu__item bookmenu__item--danger" type="button" id="delete-book">Delete book</button>
+        </div>
+      </details>
+    </div>
+    <p class="reader__meta">
+      <span class="badge badge--lang">{{ page_lang | upper }}</span>
+      <span class="reader__meta-item">{{ chapter_total }} chapter{{ '' if chapter_total == 1 else 's' }}</span>
+      <span class="reader__dot" aria-hidden="true">&middot;</span>
+      <span class="reader__meta-item reader__duration" data-role="book-duration">{% if duration_s %}{{ clock(duration_s) }}{% else %}&mdash;{% endif %}</span>
+      <span class="reader__dot" aria-hidden="true">&middot;</span>
+      <span class="reader__meta-item reader__voice">{{ voice }}</span>
+    </p>
+  </header>
+
+
+  {# A failed render says why and offers the way out, right where the book should be. #}
+  {% if status == 'error' %}
+  <div class="failure" role="alert">
+    <h2 class="failure__title">This book did not render</h2>
+    <p class="failure__detail">{{ error_msg or 'The render failed without a message.' }}</p>
+    <form method="post" action="/book/{{ book_id }}/reprocess">
+      <button class="btn" type="submit">Retry render</button>
+    </form>
+    <form method="post" action="/book/{{ book_id }}/reprocess">
+      <input type="hidden" name="fresh" value="1">
+      <button class="btn" type="submit">Re-render from scratch</button>
+    </form>
+    <p class="failure__hint">
+      If it keeps failing, open the PDF and check it has selectable text &mdash;
+      scanned pages need OCR, which this build does not do yet.
+    </p>
+  </div>
+  {% endif %}
+
+  <div class="layout">
+    {# ---------------- left: the book itself ---------------- #}
+    <section class="readalong" id="readalong" aria-label="Read-along text" tabindex="-1">
+      {% if status in ('queued', 'extracting', 'rendering') %}
+      <p class="readalong__empty" id="live-status" role="status">
+        Rendering &mdash; the first chapter appears here as soon as it is ready.
+      </p>
+      {% elif not chapters and status != 'error' %}
+      <p class="readalong__empty">
+        Nothing to read yet &mdash; this book has no chapters. Re-queue it from the player and
+        check the job again in a moment.
+      </p>
+      {% endif %}
+
+      {% for chapter in chapters %}
+      <section class="chapter{% if not loop.first %} is-collapsed{% endif %}"
+               data-idx="{{ chapter.idx }}"
+               data-start-s="{{ chapter.start_s }}"
+               data-duration-s="{{ chapter.duration_s }}"
+               data-url="{{ chapter.url }}"
+               id="chapter-{{ chapter.idx }}"
+               aria-labelledby="chapter-heading-{{ chapter.idx }}">
+        <header class="chapter__head">
+          <h2 class="chapter__title" id="chapter-heading-{{ chapter.idx }}">
+            <span class="chapter__num">{{ loop.index }}</span>{{ chapter.title }}
+          </h2>
+          <p class="chapter__meta">
+            <span class="chapter__duration">{% if chapter.duration_s %}{{ clock(chapter.duration_s) }}{% else %}&mdash;{% endif %}</span>
+            <span class="reader__dot" aria-hidden="true">&middot;</span>
+            <span class="chapter__words">{{ chapter.word_count }} word{{ '' if chapter.word_count == 1 else 's' }}</span>
+            <span class="reader__dot" aria-hidden="true">&middot;</span>
+            <span class="chapter__page">p. {{ chapter.start_page }}</span>
+          </p>
+        </header>
+
+        {# Words come one per span, in order, so the Nth .word of a chapter is
+           the Nth entry of that chapter's timing array (align.json). #}
+        <div class="chapter__body">
+          {% for paragraph in chapter.paragraphs %}
+          <p class="para">
+            {%- for word in paragraph -%}
+            <span class="word">{{ word }}</span>{{ ' ' if not loop.last }}
+            {%- endfor -%}
+          </p>
+          {% endfor %}
+        </div>
+
+        <button class="chapter__expand" type="button" data-role="expand-chapter">
+          <span data-role="expand-label">Show text</span>
+        </button>
+      </section>
+      {% endfor %}
+    </section>
+
+    {# ---------------- right: the player ---------------- #}
+    <aside class="player" id="player" aria-label="Player">
+      <div class="player__inner">
+        <button class="player__toggle" type="button" data-action="sheet" aria-expanded="false"
+                aria-label="Show chapters and settings">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <p class="player__eyebrow">Now playing</p>
+        <h2 class="player__chapter" data-role="now-title">&mdash;</h2>
+        <p class="player__sub"><span data-role="now-index">0 / {{ chapter_total }}</span></p>
+
+        <div class="progress" data-role="seek" role="slider" tabindex="0"
+             aria-label="Seek this chapter" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+          <span class="progress__track">
+            <span class="progress__fill" data-role="seek-fill"><span class="progress__thumb" data-role="seek-thumb"></span></span>
+          </span>
+        </div>
+
+        <p class="player__time">
+          <span data-role="time-current">0:00</span>
+          <span class="reader__dot" aria-hidden="true">/</span>
+          <span data-role="time-total">0:00</span>
+        </p>
+
+        <div class="transport">
+          <button class="tbtn tbtn--skip" type="button" data-action="back" aria-label="Back 15 seconds">
+            <svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 9.5h7a4.5 4.5 0 1 1-4.3 5.8"></path>
+              <path d="M4.5 9.5 7.8 6.6"></path>
+            </svg>
+            <span class="tbtn__num">15</span>
+          </button>
+
+          <button class="tbtn tbtn--play" type="button" data-action="play" aria-label="Play">
+            <svg class="icon-play" viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+              <path d="M8.5 5.6v12.8a.6.6 0 0 0 .92.5l10-6.4a.6.6 0 0 0 0-1l-10-6.4a.6.6 0 0 0-.92.5z" fill="currentColor"></path>
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+              <rect x="7.6" y="5.6" width="3.6" height="12.8" rx="1.2" fill="currentColor"></rect>
+              <rect x="12.8" y="5.6" width="3.6" height="12.8" rx="1.2" fill="currentColor"></rect>
+            </svg>
+            <span class="visually-hidden" data-role="play-label">Play</span>
+          </button>
+
+          <button class="tbtn tbtn--skip" type="button" data-action="forward" aria-label="Forward 15 seconds">
+            <svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19.5 9.5h-7a4.5 4.5 0 1 0 4.3 5.8"></path>
+              <path d="M19.5 9.5 16.2 6.6"></path>
+            </svg>
+            <span class="tbtn__num">15</span>
+          </button>
+        </div>
+
+        <div class="player__speed">
+          <label class="player__speed-label" for="speed">Speed</label>
+          <select class="speed" id="speed" data-role="speed">
+            <option value="0.75">0.75&times;</option>
+            <option value="1" selected>1&times;</option>
+            <option value="1.25">1.25&times;</option>
+            <option value="1.5">1.5&times;</option>
+            <option value="1.75">1.75&times;</option>
+            <option value="2">2&times;</option>
+          </select>
+        </div>
+
+        <div class="player__sleep">
+          <label class="player__speed-label" for="sleep">Sleep timer</label>
+          <select class="speed" id="sleep" data-role="sleep">
+            <option value="off" selected>Off</option>
+            <option value="15">15 min</option>
+            <option value="30">30 min</option>
+            <option value="45">45 min</option>
+            <option value="60">60 min</option>
+            <option value="chapter">End of chapter</option>
+          </select>
+          <span class="player__sleep-left" data-role="sleep-left" aria-live="off"></span>
+        </div>
+
+        <nav class="chapters" aria-label="Chapters">
+          <h3 class="player__section">Chapters</h3>
+          <ol class="chapters__list">
+            {% for chapter in chapters %}
+            {# a chapter with no audio (a legacy empty heading) is listed but not
+               clickable: selecting it would swap the player onto a 0-byte file #}
+            {% set playable = chapter.duration_s and chapter.duration_s > 0 %}
+            <li class="chapter-row{% if chapter.idx == position_chapter %} is-current{% endif %}{% if not playable %} is-empty{% endif %}" data-idx="{{ chapter.idx }}">
+              <button class="chapter-row__btn" type="button" data-action="go-chapter" data-idx="{{ chapter.idx }}"{% if not playable %} disabled aria-disabled="true"{% endif %}>
+                <span class="chapter-row__num">{{ loop.index }}</span>
+                <span class="chapter-row__title">{{ chapter.title }}</span>
+                <span class="chapter-row__time">{% if playable %}{{ clock(chapter.duration_s) }}{% else %}no audio{% endif %}</span>
+              </button>
+            </li>
+            {% endfor %}
+          </ol>
+        </nav>
+
+        <section class="bookmarks" aria-label="Bookmarks">
+          <h3 class="player__section">Bookmarks</h3>
+          <button class="btn btn--ghost" type="button" data-action="bookmark">Bookmark at this spot</button>
+          <ol class="bookmarks__list" data-role="bookmark-list"></ol>
+        </section>
+
+        <p class="player__note" data-role="notice" role="status" hidden></p>
+
+        <div class="player__actions">
+          <a class="btn btn--ghost" href="{{ download_url }}" download>Download MP3</a>
+          {% if has_m4b %}<a class="btn btn--ghost" href="{{ m4b_url }}" download>Download M4B</a>{% endif %}
+          {% if send_plugin_url %}<button class="btn" type="button" data-action="send"
+                  data-send-url="{{ send_plugin_url }}">Send</button>{% endif %}
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<audio id="book-audio" class="visually-hidden" preload="metadata"
+       src="{{ first_playable.url if first_playable else '' }}"></audio>
+{% endblock %}
+
+{% block scripts %}
+<script id="bookdata" type="application/json">
+{
+  "bookId": {{ book_id | tojson }},
+  "title": {{ book_title | tojson }},
+  "language": {{ page_lang | tojson }},
+  "status": {{ (status or '') | tojson }},
+  "duration_s": {{ (duration_s or 0) | tojson }},
+  "position": {
+    "chapter_idx": {{ position_chapter | default(0) | tojson }},
+    "position_s": {{ position_s | default(0) | tojson }}
+  },
+  "alignUrl": {{ (align_url if align_url is defined else '/audio/' ~ book_id ~ '/align.json') | tojson }},
+  "fullUrl": {{ (full_url if full_url is defined else '') | tojson }},
+  "positionApiUrl": {{ (position_api_url if position_api_url is defined else '/api/position') | tojson }},
+  "chapters": [
+    {% for chapter in chapters %}
+    {
+      "idx": {{ chapter.idx | tojson }},
+      "title": {{ chapter.title | tojson }},
+      "url": {{ chapter.url | tojson }},
+      "start_s": {{ chapter.start_s | tojson }},
+      "duration_s": {{ chapter.duration_s | tojson }},
+      "word_count": {{ chapter.word_count | tojson }}
+    }{{ ',' if not loop.last }}
+    {% endfor %}
+  ]
+}
+</script>
+<script src="{{ url_for('static', filename='js/book-admin.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/player.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/live.js') }}" defer></script>
+{% endblock %}

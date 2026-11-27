@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+{#
+  Home: drop zone + language toggle + grid of book cards.
+
+  Server-renders the cards from ``books`` (see app.home()); home.js then keeps
+  the render-in-progress ones live by polling /api/jobs/&lt;id&gt;, and adds a card
+  for each freshly uploaded file.  Two bars per card, deliberately separate:
+  how far the *render* got, and how far *he* listened.
+
+  Prose in these Jinja comments stays free of literal angle brackets: the
+  templates are checked by an HTML parser that cannot see Jinja.
+#}
+
+{% set ui_language = (default_language if default_language is defined and default_language else 'en') | lower %}
+
+{% block page_title %}Readapdf — library{% endblock %}
+{% block description %}Drop a text PDF and it becomes a chaptered audiobook with word-following text. Pick the language, drop the file, come back when it is rendered.{% endblock %}
+{% block body_class %} page--home{% endblock %}
+{% block header_tag %}Drop a PDF. Listen to it.{% endblock %}
+
+{% block content %}
+<section class="hero wrap">
+  <div class="hero__copy">
+    <h1 class="hero__title">A text PDF in, an audiobook out.</h1>
+    <p class="hero__lede">
+      Readapdf reads the PDF&rsquo;s own text layer, finds its chapters and renders speech on this
+      machine. Every book gets chapter audio plus the words it spoke, so the player can follow along
+      while it reads.
+    </p>
+  </div>
+</section>
+
+<section class="uploader wrap" id="subir">
+  <h2 class="section__title">Add a book</h2>
+
+  <form class="uploader__form" id="upload-form" action="{{ upload_url }}" method="post" enctype="multipart/form-data">
+    <div class="lang-toggle" role="radiogroup" aria-label="Speech language">
+      {% for code in languages %}
+      <label class="pill{% if code == ui_language %} is-on{% endif %}" data-lang="{{ code }}">
+        <input class="pill__input" type="radio" name="language" value="{{ code }}"{% if code == ui_language %} checked{% endif %}>
+        <span class="pill__text">{{ 'English' if code == 'en' else 'Español' }}</span>
+        <span class="pill__code">{{ code | upper }}</span>
+      </label>
+      {% endfor %}
+    </div>
+
+    <div class="voice-pick">
+      <label class="voice-pick__label" for="voice-select">Voice</label>
+      <select class="voice-pick__select" id="voice-select" name="voice">
+        {% for entry in voice_catalog[ui_language] %}
+        <option value="{{ entry.id }}"{% if entry.id == default_voices[ui_language] %} selected{% endif %}>{{ entry.label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn--ghost" type="button" id="voice-preview" aria-label="Play a sample of this voice">&#9654; Preview</button>
+    </div>
+
+    <div class="dropzone" id="dropzone" tabindex="0" role="button"
+         aria-label="Drop a PDF, EPUB, TXT or MD file here, or press to choose a file">
+      <input class="dropzone__input" id="file-input" type="file" name="file" accept=".pdf,.epub,.txt,.md,application/pdf,application/epub+zip,text/plain,text/markdown" multiple>
+      <span class="dropzone__icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M24 32V12"></path>
+          <path d="M16.5 19.5 24 12l7.5 7.5"></path>
+          <path d="M10 30v5a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-5"></path>
+        </svg>
+      </span>
+      <span class="dropzone__title">Drop a book here</span>
+      <span class="dropzone__hint">or click to choose a file &mdash; PDF (text layer), EPUB, TXT or Markdown, up to 200&nbsp;MB</span>
+      <span class="dropzone__busy" id="dropzone-busy" hidden>Rendering happens in the background: drop it and come back.</span>
+    </div>
+
+    <p class="uploader__error" id="upload-error" role="alert" hidden></p>
+  </form>
+
+  <ul class="queue" id="queue" aria-live="polite" aria-label="Uploads in progress"></ul>
+</section>
+
+<section class="library wrap" id="biblioteca">
+  <div class="library__head">
+    <h2 class="section__title">Library</h2>
+    <p class="library__count" id="queue-summary" aria-live="polite" hidden></p>
+    <p class="library__count"><span id="book-count">{{ books | length }}</span> book{{ '' if books | length == 1 else 's' }}</p>
+  </div>
+
+  {# Controls for big libraries; library.js shows them once there are enough books. #}
+  <div class="libtools" id="libtools" hidden>
+    <div class="libtools__row">
+      <input class="libtools__search" id="lib-search" type="search" placeholder="Search titles" autocomplete="off" aria-label="Search titles">
+      <select class="libtools__sort" id="lib-sort" aria-label="Sort books">
+        <option value="added">Newest</option>
+        <option value="listened">Last listened</option>
+        <option value="title">Title A&ndash;Z</option>
+        <option value="duration">Longest</option>
+      </select>
+      <button class="libtools__view" id="lib-view" type="button" aria-label="Switch between grid and list" aria-pressed="false">List</button>
+    </div>
+    <div class="libtools__chips" id="lib-chips" role="group" aria-label="Filter books">
+      <button type="button" class="chip is-on" data-filter="all">All</button>
+      <button type="button" class="chip" data-filter="listening">In progress</button>
+      <button type="button" class="chip" data-filter="new">Not started</button>
+      <button type="button" class="chip" data-filter="working">Rendering / failed</button>
+    </div>
+    <p class="libtools__none" id="lib-none" hidden>No books match.</p>
+  </div>
+  <section class="continue" id="continue" aria-label="Continue listening" hidden>
+    <h3 class="continue__title">Continue listening</h3>
+    <div class="continue__row" id="continue-row"></div>
+  </section>
+
+  <template id="card-template">
+    <article class="card" data-id="" data-status="queued">
+      <header class="card__head">
+        <h3 class="card__title"></h3>
+        <span class="badge badge--lang"></span>
+      </header>
+      <p class="card__meta">
+        <span class="card__duration" data-role="duration">&mdash;</span>
+        <span class="card__dot" aria-hidden="true">&middot;</span>
+        <span class="card__chapters" data-role="chapters"></span>
+      </p>
+      <div class="card__progress" data-role="progress-wrap" hidden>
+        <span class="card__bar"><span class="card__bar-fill" data-role="bar"></span></span>
+        <p class="card__listens" data-role="listens"></p>
+      </div>
+      <p class="card__status" data-role="status-wrap">
+        <span class="pill-status" data-role="status"></span>
+        <span class="card__chunks" data-role="chunks"></span>
+      </p>
+      <span class="card__bar card__bar--render" data-role="render-wrap"><span class="card__bar-fill" data-role="render-bar"></span></span>
+      <footer class="card__actions">
+        <a class="btn btn--go" data-role="open" href="#"></a>
+        <a class="iconlink" data-role="download" href="#" download aria-label="Download the full MP3">
+          <svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11"></path>
+            <path d="M7.5 10.5 12 15l4.5-4.5"></path>
+            <path d="M5 19h14"></path>
+          </svg>
+          <span class="visually-hidden">Download MP3</span>
+        </a>
+      </footer>
+    </article>
+  </template>
+
+  <div class="grid" id="book-grid">
+    {% for book in books %}
+    <article class="card" data-id="{{ book.id }}" data-status="{{ book.status }}"
+             data-added="{{ book.created_at }}" data-listened="{{ book.listened_at }}"
+             data-duration="{{ book.duration_s or 0 }}" data-started="{{ 1 if book.has_position else 0 }}">
+      <header class="card__head">
+        <h3 class="card__title">{{ book.title or ('Book ' ~ book.id) }}</h3>
+        <span class="badge badge--lang">{{ book.language | upper }}</span>
+      </header>
+      <p class="card__meta">
+        <span class="card__duration" data-role="duration">{% if book.duration_s %}{{ '%d' | format(book.duration_s) }}s{% else %}&mdash;{% endif %}</span>
+        <span class="card__dot" aria-hidden="true">&middot;</span>
+        <span class="card__chapters" data-role="chapters">{{ book.chapter_count }} chapter{{ '' if book.chapter_count == 1 else 's' }}</span>
+      </p>
+
+      {# Two independent bars: where he stopped listening, and how far the
+         render got. home.js fills both widths from the API on load. #}
+      {% if book.has_position %}
+      <div class="card__progress" data-role="progress-wrap">
+        <span class="card__bar"><span class="card__bar-fill" data-role="bar"></span></span>
+        <p class="card__listens" data-role="listens">Chapter {{ book.position_chapter + 1 }}</p>
+      </div>
+      {% endif %}
+
+      {% if book.status != 'done' %}
+      <p class="card__status" data-role="status-wrap">
+        <span class="pill-status pill-status--{{ book.status }}" data-role="status">{{ book.status }}</span>
+        <span class="card__chunks" data-role="chunks">{% if book.total_chunks %}{{ book.done_chunks }}/{{ book.total_chunks }} chunks{% endif %}</span>
+      </p>
+      {% endif %}
+
+      {# A failed render is a dead end without this: the card offers Retry and
+         says why, instead of showing an error pill and nothing to do about it. #}
+      {% if book.status == 'error' %}
+      <div class="card__failure">
+        <p class="card__error" data-role="error">{{ book.error_msg or 'Render failed.' }}</p>
+        <form method="post" action="/book/{{ book.id }}/reprocess" class="card__retry">
+          <button class="btn btn--retry" type="submit">Retry render</button>
+        </form>
+      </div>
+      {% endif %}
+      {% if book.status in ('queued', 'extracting', 'rendering') %}
+      <span class="card__bar card__bar--render" data-role="render-wrap"><span class="card__bar-fill" data-role="render-bar"></span></span>
+      {% endif %}
+
+      <footer class="card__actions">
+        <a class="btn btn--go" data-role="open" href="/book/{{ book.id }}">{% if book.has_position %}Resume{% else %}Open{% endif %}</a>
+        <a class="iconlink" data-role="download" href="/download/{{ book.id }}" download aria-label="Download {{ book.title or book.id }} as MP3">
+          <svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11"></path>
+            <path d="M7.5 10.5 12 15l4.5-4.5"></path>
+            <path d="M5 19h14"></path>
+          </svg>
+          <span class="visually-hidden">Download MP3</span>
+        </a>
+      </footer>
+    </article>
+    {% endfor %}
+  </div>
+
+  <p class="empty" id="empty-state"{% if books %} hidden{% endif %}>
+    Nothing here yet. Drop a PDF above and its card appears while it renders.
+  </p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script id="home-config" type="application/json">
+{
+  "uploadUrl": {{ upload_url | tojson }},
+  "booksUrl": {{ books_url | tojson }},
+  "jobUrlTemplate": "/api/jobs/__ID__",
+  "bookUrlTemplate": "/book/__ID__",
+  "downloadUrlTemplate": "/download/__ID__",
+  "defaultLanguage": {{ ui_language | tojson }}
+}
+</script>
+<script src="{{ url_for('static', filename='js/home.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/library.js') }}" defer></script>
+{% endblock %}
